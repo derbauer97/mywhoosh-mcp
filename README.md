@@ -17,6 +17,8 @@ Not affiliated with MyWhoosh. The API is undocumented and may change at any time
 | `mywhoosh_schedule_workout` | Put a custom workout on the MyWhoosh calendar (date + local start time). |
 | `mywhoosh_list_scheduled_workouts` | List calendar entries in a date range. |
 | `mywhoosh_unschedule_workout` | Remove a calendar entry (the workout stays). |
+| `mywhoosh_list_library_workouts` | Read-only: browse MyWhoosh's built-in workout library (categories such as Anaerobic, VO2max, Sprint), filter by category / name / duration / peak %FTP, compact interval structure. |
+| `mywhoosh_get_library_workout` | Read-only: one built-in workout in full (steps in % FTP, description, coaching texts). |
 | `mywhoosh_get_profile` | FTP, weight, height and best power values from the MyWhoosh profile. |
 | `mywhoosh_set_ftp` | Set the cycling FTP (only that field changes; verified after writing). |
 

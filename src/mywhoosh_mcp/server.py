@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 from mcp.server.mcpserver import MCPServer
 
 from .client import MyWhooshClient, MyWhooshError
+from .library import filter_library, parse_library, summarize_library
 from .workout import Block, build_workout, summarize
 
 # httpx INFO logs would print pre-signed S3 URLs to stderr.
@@ -22,7 +23,8 @@ server = MCPServer(
     name="mywhoosh",
     version="0.2.0",
     instructions=(
-        "Create, list, delete and schedule MyWhoosh custom cycling workouts. Power is in % FTP. "
+        "Create, list, delete and schedule MyWhoosh custom cycling workouts, and browse the built-in "
+        "workout library (read-only). Power is in % FTP. "
         "Workouts appear in the MyWhoosh app under Custom Workouts after a resync/restart. "
         "Calls may be issued in parallel; the server serializes writes itself."
     ),
@@ -167,6 +169,64 @@ async def mywhoosh_list_workouts(include_steps: bool = False, name_contains: str
         **(await _client.credits()),
         "workouts": [summarize(w, include_steps) | {"created": _ts(w.get("Id"))} for w in ws],
     }
+
+
+# --- built-in workout library (read-only) --------------------------------------------
+
+_LIB_TTL_S = 3600.0
+_lib_cache: tuple[float, list[dict]] | None = None
+
+
+async def _library() -> list[dict]:
+    global _lib_cache
+    if _lib_cache is None or time.monotonic() - _lib_cache[0] > _LIB_TTL_S:
+        _lib_cache = (time.monotonic(), parse_library(await _client.library_zip()))
+    return _lib_cache[1]
+
+
+@server.tool()
+async def mywhoosh_list_library_workouts(
+    category: str | None = None,
+    name_contains: str | None = None,
+    max_duration_min: float | None = None,
+    min_duration_min: float | None = None,
+    min_peak_pct_ftp: float | None = None,
+    include_steps: bool = False,
+) -> dict:
+    """List MyWhoosh's built-in (ready-made) workouts, read-only; not the user's custom ones.
+
+    category: case-insensitive part of the category name, e.g. "Anaerobic", "VO2max", "Sprint",
+    "Threshold", "Sweetspot", "Endurance", "Tempo", "Fast Fitness". Without a category only
+    the category list with counts is returned (the library has ~780 workouts). Each workout
+    has a compact `structure` (repeats folded, durations in s, power in % FTP);
+    include_steps adds the raw step list. Use mywhoosh_get_library_workout for one workout
+    in full (description, on-screen coaching texts). These cannot be scheduled directly.
+    """
+    ws = await _library()
+    if not (category or name_contains or max_duration_min or min_duration_min or min_peak_pct_ftp):
+        cats: dict[str, int] = {}
+        for w in ws:
+            cats[w["category"]] = cats.get(w["category"], 0) + 1
+        return {"count": len(ws), "categories": dict(sorted(cats.items())),
+                "hint": "pass category=... (or name_contains) to list workouts"}
+    sel = filter_library(ws, category, name_contains, max_duration_min, min_duration_min, min_peak_pct_ftp)
+    return {"count": len(sel), "workouts": [summarize_library(w, include_steps) for w in sel]}
+
+
+@server.tool()
+async def mywhoosh_get_library_workout(workout_id: int | None = None, name: str | None = None,
+                                       include_messages: bool = True) -> dict:
+    """One built-in MyWhoosh workout in full: structure, steps (% FTP), description and the
+    on-screen coaching messages. Pass the id from mywhoosh_list_library_workouts, or an exact
+    (case-insensitive) name."""
+    if workout_id is None and not name:
+        raise MyWhooshError("Pass workout_id or name")
+    ws = await _library()
+    hits = [w for w in ws if (workout_id is not None and w.get("id") == workout_id)
+            or (workout_id is None and str(w.get("name", "")).lower() == name.lower())]
+    if not hits:
+        raise MyWhooshError("No library workout found; use mywhoosh_list_library_workouts to search")
+    return {"matches": [summarize_library(w, include_steps=True, include_messages=include_messages) for w in hits]}
 
 
 def _ts(wid: int | None) -> str | None:

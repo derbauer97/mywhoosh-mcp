@@ -26,6 +26,8 @@ COACHING = "https://coaching.mywhoosh.com/api/v2"
 CALENDAR = "https://service14.mywhoosh.com/v1"
 # Game profile (FTP, weight, ...). POST Action 1052 reads, PUT Action 1051 writes the whole profile.
 PLAYER_DATA = "https://services.mywhoosh.com/http-service/v1/player/player-data"
+# Game config; lists the CDN URL of the built-in workout library ZIP (MyWhooshWorkoutsZipURL).
+GAME_TITLE_DATA = "https://services.mywhoosh.com/http-service/v1/game/game-title-data"
 KEYCHAIN_SERVICE = "mywhoosh-mcp"
 TIMEOUT = 30.0
 # MyWhoosh allows only one active session: while the app is logged in, a new API login
@@ -193,6 +195,21 @@ class MyWhooshClient:
                 if name.endswith(".json"):
                     workouts.append(json.loads(zf.read(name)))
         return workouts
+
+    async def library_zip(self) -> bytes:
+        """Built-in workout library ZIP (read-only; reuses the cached token, no extra login)."""
+        r = await self._request("GET", "", base=GAME_TITLE_DATA)
+        if r.status_code != 200:
+            raise MyWhooshError(f"Library lookup failed ({r.status_code}): {r.text[:300]}")
+        url = (r.json() or {}).get("MyWhooshWorkoutsZipURL")
+        if not url:
+            raise MyWhooshError("game-title-data has no MyWhooshWorkoutsZipURL")
+        # Public CDN URL; must not carry our bearer token.
+        async with httpx.AsyncClient(timeout=TIMEOUT) as cdn:
+            z = await cdn.get(url)
+        if z.status_code != 200:
+            raise MyWhooshError(f"Library download failed ({z.status_code})")
+        return z.content
 
     async def credits(self) -> dict:
         r = await self._request("GET", "/client/my-credits")
