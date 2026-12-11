@@ -14,7 +14,7 @@ Not affiliated with MyWhoosh. The API is undocumented and may change at any time
 | `mywhoosh_update_workout` | Replace a custom workout in place (same id, calendar entries stay). |
 | `mywhoosh_list_workouts` | List custom workouts (optionally with a per-step breakdown) and free slots. |
 | `mywhoosh_delete_workout` | Delete a custom workout (refuses if a training plan uses it, unless `force`). |
-| `mywhoosh_schedule_workout` | Put a custom workout on the MyWhoosh calendar (date + local start time). |
+| `mywhoosh_schedule_workout` | Put a custom workout on the MyWhoosh calendar (date + local start time). With `source="library"` it schedules a built-in library workout by id or exact `library_name`. |
 | `mywhoosh_list_scheduled_workouts` | List calendar entries in a date range. |
 | `mywhoosh_unschedule_workout` | Remove a calendar entry (the workout stays). |
 | `mywhoosh_list_library_workouts` | Read-only: browse MyWhoosh's built-in workout library (categories such as Anaerobic, VO2max, Sprint), filter by category / name / duration / peak %FTP, compact interval structure. |

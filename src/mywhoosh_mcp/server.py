@@ -8,6 +8,7 @@ import os
 import time
 from datetime import date, datetime, timedelta
 from datetime import time as dtime
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 from mcp.server.mcpserver import MCPServer
@@ -289,29 +290,67 @@ async def _tasks_between(first: date, last: date) -> list[dict]:
     return sorted(ts, key=lambda t: (t["date"] or "", t["start"] or ""))
 
 
-@server.tool()
-async def mywhoosh_schedule_workout(workout_id: int, date: str, start_time: str = "18:00") -> dict:
-    """Put a custom workout (id from mywhoosh_list_workouts/mywhoosh_create_workout) on the MyWhoosh calendar.
+def _find_library_workout(ws: list[dict], workout_id: int | None, name: str | None) -> dict:
+    if workout_id is None and not name:
+        raise MyWhooshError("Pass workout_id or library_name for a library workout")
+    if workout_id is not None:
+        hits = [w for w in ws if w.get("id") == workout_id]
+    else:
+        hits = [w for w in ws if str(w.get("name", "")).strip().lower() == name.strip().lower()]
+    if not hits:
+        raise MyWhooshError("No library workout found; use mywhoosh_list_library_workouts to search")
+    if len(hits) > 1:
+        raise MyWhooshError(f"Several library workouts match; pass workout_id: {[w.get('id') for w in hits]}")
+    return hits[0]
 
+
+@server.tool()
+async def mywhoosh_schedule_workout(workout_id: int | None = None, date: str = "", start_time: str = "18:00",
+                                   source: Literal["custom", "library"] = "custom",
+                                   library_name: str | None = None) -> dict:
+    """Put a workout on the MyWhoosh calendar.
+
+    source="custom" (default): workout_id is a custom workout (from mywhoosh_list_workouts/mywhoosh_create_workout).
+    source="library": a built-in MyWhoosh workout, given by workout_id (id from
+    mywhoosh_list_library_workouts) or by library_name (exact name, case-insensitive). Name,
+    description, TSS and duration are taken from the library. The calendar entry references the
+    library workout directly (TaskTypeId = library id); nothing is copied.
     date: YYYY-MM-DD, start_time: HH:MM, both local time (Europe/Berlin).
     """
+    if not date:
+        raise MyWhooshError("date is required (YYYY-MM-DD)")
     day = _parse_date(date)
     try:
         hh, mm = (int(x) for x in start_time.split(":"))
         start = datetime.combine(day, dtime(hh, mm), _TZ)
     except ValueError as e:
         raise MyWhooshError(f"Invalid start_time {start_time!r}, expected HH:MM") from e
-    w = next((x for x in await _client.list_workouts() if x.get("Id") == workout_id), None)
-    if w is None:
-        raise MyWhooshError(f"No custom workout with id {workout_id}")
+    if source == "library":
+        w = _find_library_workout(await _library(), workout_id, library_name)
+        wid = int(w["id"])
+        name, description = w.get("name") or "", w.get("description") or ""
+        tss = w.get("tss") or 0
+        duration = int(w.get("time") or sum(int(x.get("time", 0)) for x in w.get("_steps", [])))
+    elif source == "custom":
+        if workout_id is None:
+            raise MyWhooshError("workout_id is required for custom workouts")
+        w = next((x for x in await _client.list_workouts() if x.get("Id") == workout_id), None)
+        if w is None:
+            raise MyWhooshError(f"No custom workout with id {workout_id}")
+        wid = workout_id
+        name, description = w.get("Name") or "", w.get("Description") or ""
+        tss, duration = w.get("TSS") or 0, int(w.get("Time") or 0)
+    else:
+        raise MyWhooshError(f"Unknown source {source!r}, expected 'custom' or 'library'")
     start_epoch = int(start.timestamp())
     await _client.create_task(
-        workout_id=workout_id, name=w.get("Name") or "", description=w.get("Description") or "",
-        tss=w.get("TSS") or 0, start_epoch=start_epoch, end_epoch=start_epoch + int(w.get("Time") or 0),
+        workout_id=wid, name=name, description=description,
+        tss=tss, start_epoch=start_epoch, end_epoch=start_epoch + duration,
     )
+    workout_id = wid
     same_day = await _tasks_between(day, day)
     match = [t for t in same_day if str(t["workout_id"]) == str(workout_id)]
-    return {"scheduled": bool(match), "task": match[-1] if match else None,
+    return {"scheduled": bool(match), "source": source, "task": match[-1] if match else None,
             **({} if match else {"warning": "Accepted, but not found in the calendar for that day",
                                  "calendar_that_day": same_day})}
 
